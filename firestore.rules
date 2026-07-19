@@ -1,0 +1,63 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.admin == true || 
+        request.auth.token.role == 'admin'
+      );
+    }
+
+    // ─── 1. BLOOD REQUESTS ──────────────────────────────────────────────────
+    match /requests/{requestId} {
+      // Authenticated users can read requests and create requests under their own UID
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      // Owners or Admins can update or delete requests
+      allow update, delete: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    // ─── 2. BLOOD CAMPS & SUBCOLLECTIONS ────────────────────────────────────
+    match /blood_camps/{campId} {
+      // Authenticated users can read camps
+      allow read: if isAuthenticated();
+      // Admins can manage camps
+      allow write: if isAdmin();
+
+      // Subcollection for registrations
+      match /registrations/{registrationId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+        allow update, delete: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      }
+    }
+
+    // ─── 3. VERIFIED CERTIFICATES ───────────────────────────────────────────
+    match /verifiedCertificates/{userId} {
+      allow read, write: if isOwner(userId) || isAdmin();
+    }
+
+    // ─── 4. DONATIONS ───────────────────────────────────────────────────────
+    match /donations/{donationId} {
+      // Authenticated users can read, create, update, or delete their own donations, or admins can manage them
+      allow read, write: if isAuthenticated() && (
+        resource == null || 
+        !('userId' in resource.data) || 
+        resource.data.userId == request.auth.uid || 
+        (request.resource != null && 'userId' in request.resource.data && request.resource.data.userId == request.auth.uid) ||
+        isAdmin()
+      );
+    }
+  }
+}
